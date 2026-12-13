@@ -205,26 +205,36 @@ pad_scan(void)
 bool
 pad_open(void)
 {
-   /* Video's temporary mapper and the real joystick driver share these handles. */
-   if (pad_service)
-      return pad_states[0].handle >= 0;
-   for (int player = 0; player < PAD_PLAYERS; player++)
-      pad_rest(&pad_states[player]);
-   /* Altered: this title's bootstrap already initializes UserService/Pad and
-    * closes its start-button handle before SDL. Reuse that service lifetime;
-    * a second scePadInit result must not reject an already initialized pad. */
+   const double now = now_seconds();
+
+   /* Video's temporary mapper and the real joystick driver share these handles.
+    * A failed first open is not final: user login and pad publication can lag
+    * SDL startup. Bound retries so SDL's frequent detect calls do not spin. */
+   if (pad_service && pad_states[0].handle >= 0)
+      return true;
+   if (now < pad_next_scan)
+      return false;
+   pad_next_scan = now + PAD_SCAN_SECONDS;
+
+   if (!pad_service) {
+      for (int player = 0; player < PAD_PLAYERS; player++)
+         pad_rest(&pad_states[player]);
+   }
+
+   /* Bootstrap owns UserService/Pad initialization; do not initialize twice. */
    int32_t user = -1;
-   int user_result=sceUserServiceGetInitialUser(&user);
-   say("SDL pad initial user: result=%d user=%d; bootstrap owns service init",user_result,(int)user);
-   if (user_result < 0) {
-      say("pad: no user or no pad service");
+   int user_result = sceUserServiceGetInitialUser(&user);
+   say("SDL pad initial user: result=%d user=%d; bootstrap owns service init", user_result, (int)user);
+   if (user_result < 0 || user < 0) {
+      say("pad: initial user not ready; will retry");
       return false;
    }
+
    pad_service = true;
-   const bool opened = pad_player_open(0, user, 10);
+   if (pad_states[0].handle < 0)
+      (void)pad_player_open(0, user, 1);
    pad_scan();
-   pad_next_scan = now_seconds() + PAD_SCAN_SECONDS;
-   return opened;
+   return pad_states[0].handle >= 0;
 }
 
 static float
