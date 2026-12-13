@@ -52,8 +52,14 @@ static void PS5_JoystickDetect(void)
     struct pad pad;
     uint32_t now;
 
+    /* Controlify/Minecraft may initialize SDL before the PS5 user and pad
+     * services are ready. Retry the platform open instead of permanently
+     * disabling this driver after its first failed attempt. */
     if (!ps5_pad_opened) {
-        return;
+        ps5_pad_opened = pad_open();
+        if (!ps5_pad_opened) {
+            return;
+        }
     }
     pad_poll(&pad);
     now = pad_players();
